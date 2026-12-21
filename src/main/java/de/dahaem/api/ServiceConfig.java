@@ -250,8 +250,22 @@ public class ServiceConfig {
 
     @Bean
     public DietFilterService dietFilterService(DietFilterRepository dietFilterRepository, DietPresets dietPresets,
-                                               @org.springframework.beans.factory.annotation.Value("${dahaem.diet.cache-seconds:60}") long cacheSeconds) {
-        return new DietFilterService(dietFilterRepository, dietPresets, cacheSeconds, System::nanoTime);
+                                               @org.springframework.beans.factory.annotation.Value("${dahaem.diet.cache-seconds:300}") long cacheSeconds) {
+        java.util.concurrent.Executor refresher = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "diet-snapshot-refresh");
+            t.setDaemon(true);
+            return t;
+        });
+        DietFilterService service = new DietFilterService(dietFilterRepository, dietPresets, cacheSeconds,
+                System::nanoTime, refresher);
+        refresher.execute(() -> {   // first load off the request path; a failure is retried by the first request
+            try {
+                service.warmUp();
+            } catch (RuntimeException e) {
+                // ignore
+            }
+        });
+        return service;
     }
 
     @Bean

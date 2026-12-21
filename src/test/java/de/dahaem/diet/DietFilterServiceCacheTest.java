@@ -92,4 +92,64 @@ class DietFilterServiceCacheTest {
         verify(repository, times(1)).loadAll();
         verify(repository, times(1)).loadRecipe(1);
     }
+
+    /** Collects the background reloads instead of running them, so a test decides when one happens. */
+    private static final class ManualExecutor implements java.util.concurrent.Executor {
+        final java.util.List<Runnable> tasks = new java.util.ArrayList<>();
+
+        @Override
+        public void execute(Runnable r) {
+            tasks.add(r);
+        }
+    }
+
+    private DietFilterService backgroundService(ManualExecutor executor) {
+        return new DietFilterService(repository, DietPresets.load(DietPresets.DEFAULT_FILE), 60, clock::get, executor);
+    }
+
+    @Test
+    void anExpiredSnapshotIsServedAtOnceAndReloadedInTheBackground() {
+        ManualExecutor executor = new ManualExecutor();
+        DietFilterService background = backgroundService(executor);
+        background.judgeAll(rules, List.of(1));   // first load: inside the request
+        clock.addAndGet(61 * SECOND);
+
+        assertEquals(DietStatus.HIDDEN, background.judgeAll(rules, List.of(1)).get(1).status());
+        background.judgeAll(rules, List.of(1));
+        verify(repository, times(1)).loadAll();   // the requests did not wait for a reload
+        assertEquals(1, executor.tasks.size());   // and only one reload was started
+
+        executor.tasks.get(0).run();
+        verify(repository, times(2)).loadAll();
+        background.judgeAll(rules, List.of(1));
+        verify(repository, times(2)).loadAll();   // the fresh snapshot is in use
+    }
+
+    @Test
+    void invalidateDuringABackgroundReloadIsNotUndone() {
+        ManualExecutor executor = new ManualExecutor();
+        DietFilterService background = backgroundService(executor);
+        background.judgeAll(rules, List.of(1));
+        clock.addAndGet(61 * SECOND);
+        background.judgeAll(rules, List.of(1));   // starts the background reload
+        background.invalidate();
+        executor.tasks.get(0).run();               // the late result must not come back as the snapshot
+
+        background.judgeAll(rules, List.of(1));
+        verify(repository, times(3)).loadAll();   // first load, the background one, a fresh one after invalidate
+    }
+
+    @Test
+    void aFailedBackgroundReloadKeepsTheOldSnapshotAndIsRetried() {
+        ManualExecutor executor = new ManualExecutor();
+        DietFilterService background = backgroundService(executor);
+        background.judgeAll(rules, List.of(1));
+        clock.addAndGet(61 * SECOND);
+        when(repository.loadAll()).thenThrow(new RuntimeException("db down"));
+        background.judgeAll(rules, List.of(1));
+        executor.tasks.get(0).run();
+
+        assertEquals(DietStatus.HIDDEN, background.judgeAll(rules, List.of(1)).get(1).status());
+        assertEquals(2, executor.tasks.size());   // the next request started another attempt
+    }
 }
