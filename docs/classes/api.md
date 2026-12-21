@@ -4,7 +4,7 @@
 
 The HTTP layer: thin Spring controllers, DTOs, security (the internal token) and error handling.
 
-108 types in 76 source files (`src/main/java/de/dahaem/api`). Back to the [class index](README.md).
+109 types in 77 source files (`src/main/java/de/dahaem/api`). Back to the [class index](README.md).
 
 ## Overview
 
@@ -226,6 +226,9 @@ classDiagram
     }
     class api_RecipeSummaryDto["RecipeSummaryDto"] {
         <<record>>
+    }
+    class api_RequestTimingFilter["RequestTimingFilter"] {
+        <<spring>>
     }
     class api_ScheduledMealServings["ScheduledMealServings"]
     class api_SecurityConfig["SecurityConfig"] {
@@ -506,6 +509,7 @@ Arrows: `-->` has a field or record component of that type, `..>` takes it in it
 | [`RecipePageDto`](#recipepagedto) | record |  | One page of GET /api/recipes. |
 | [`RecipeSuggestionDto`](#recipesuggestiondto) | record |  | A ranked recipe suggestion: which recipe, how strongly it matched the signal, and why. |
 | [`RecipeSummaryDto`](#recipesummarydto) | record |  | A recipe in a list: identity and the numbers you'd scan a list by. |
+| [`RequestTimingFilter`](#requesttimingfilter) | class | Spring component | Logs one line (logger "timing") for every request that takes at least dahaem.timing.slow-ms milliseconds: method, path, status and duration. |
 | [`ScheduledMealServings`](#scheduledmealservings) | class |  | The nightly job (default 00:01, household time zone): writes the resolved servings onto every meal of a past day that still follows the default (see MealPlanService.freezePastServings), so history no longer changes when the household number |
 | [`SecurityConfig`](#securityconfig) | class | configuration | Who may call the API: only the PHP front end, which proves it with the shared secret in the X-Internal-Token header on EVERY request (see InternalTokenFilter). |
 | [`SelectStoreItemRequest`](#selectstoreitemrequest) | record |  | Body of PUT /api/shopping-lists/{listId}/items/{itemId}/store-item, e.g. |
@@ -4020,6 +4024,36 @@ classDiagram
 | `RecipeSummaryDto from(Recipe recipe, List<String> tags, DietDto diet)` | package static |  |
 
 **Referenced by:** `RecipeController`
+
+## RequestTimingFilter
+
+*class · Spring component · extends OncePerRequestFilter*
+
+Logs one line (logger "timing") for every request that takes at least dahaem.timing.slow-ms milliseconds:
+method, path, status and duration. Nothing else is logged: no query string, no header, no user, no body. A value of 0
+logs every request; a negative value switches the log off. It exists to find out which API call makes a page slow.
+
+```mermaid
+classDiagram
+    direction LR
+    class api_RequestTimingFilter["RequestTimingFilter"] {
+        <<spring>>
+        -Logger LOG$
+        -long slowMs
+        +RequestTimingFilter(long slowMs)
+        #doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain) void
+    }
+```
+
+| Field | Type |
+|---|---|
+| `LOG` | `Logger` |
+| `slowMs` | `long` |
+
+| Member | Visibility | What it does |
+|---|---|---|
+| `RequestTimingFilter(long slowMs)` | public |  |
+| `void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)` | protected |  |
 
 ## ScheduledMealServings
 

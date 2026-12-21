@@ -8,7 +8,7 @@ Every class, record, interface and enum of the Java backend, one page per packag
 
 ```mermaid
 flowchart TD
-    api["api (108)"]
+    api["api (109)"]
     auth["auth (29)"]
     barcode["barcode (21)"]
     diet["diet (14)"]
@@ -54,7 +54,7 @@ Arrows point from the importing package to the imported one; the number is how m
 
 | Package | Types | What it holds |
 |---|---|---|
-| [`api`](api.md) | 108 | The HTTP layer: thin Spring controllers, DTOs, security (the internal token) and error handling. |
+| [`api`](api.md) | 109 | The HTTP layer: thin Spring controllers, DTOs, security (the internal token) and error handling. |
 | [`auth`](auth.md) | 29 | Logins, households and memberships; the `UserAdminRunner` command-line tool. |
 | [`barcode`](barcode.md) | 21 |  |
 | [`diet`](diet.md) | 14 | The diet filter: presets, rules and the per-recipe verdict (OK / ANPASSBAR / HIDDEN / UNCLEAR). |
@@ -348,6 +348,7 @@ Arrows point from the importing package to the imported one; the number is how m
 | [`RefreshService`](stores.md#refreshservice) | stores | class | The store-data refresh pipelines, shared by the CLI (StoreImportRunner refresh ...) and the in-app scheduler (ScheduledRefresh). |
 | [`RefreshService.Run`](stores.md#refreshservicerun) | stores | class | Collects step results for one flow, running every step regardless of earlier failures. |
 | [`RefreshSummary`](stores.md#refreshsummary) | stores | record | Outcome of one refresh flow ("weekly" / "monthly"): the summary of every step that returned one, plus a message for every step that threw. |
+| [`RequestTimingFilter`](api.md#requesttimingfilter) | api | class | Logs one line (logger "timing") for every request that takes at least dahaem.timing.slow-ms milliseconds: method, path, status and duration. |
 | [`ReviewReports`](stores.md#reviewreports) | stores | class | Row builders for the review reports (unmatched_offers.tsv, review_matches.tsv, review_prices.tsv). |
 | [`ScheduledMealServings`](api.md#scheduledmealservings) | api | class | The nightly job (default 00:01, household time zone): writes the resolved servings onto every meal of a past day that still follows the default (see MealPlanService.freezePastServings), so history no longer changes when the household number |
 | [`ScheduledRefresh`](stores.md#scheduledrefresh) | stores | class | Runs the weekly / monthly refresh on a cron schedule inside the long-running API process. |
