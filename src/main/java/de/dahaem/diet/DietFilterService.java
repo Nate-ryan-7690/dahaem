@@ -4,6 +4,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executor;
 import java.util.function.LongSupplier;
 
 /**
@@ -16,6 +17,10 @@ import java.util.function.LongSupplier;
  * by {@link #invalidate()}, or when the database is replaced). A listed verdict can therefore be up to that old;
  * {@link #judge} for one recipe always reads fresh, so the detail view is authoritative.
  *
+ * <p>With a refresh executor, an expired snapshot is served at once and reloaded in the background (stale while
+ * revalidate), so no page request waits for the load; {@link #warmUp()} loads it at startup. Only a missing snapshot
+ * (first start, {@link #invalidate()}, a replaced database) is still loaded by the request that needs it.
+ *
  * <p>Presets filter INGREDIENTS only. DAHÄM cannot certify halal or kosher (slaughter, certification): meat
  * certification stays the shopper's responsibility.
  */
@@ -27,7 +32,9 @@ public class DietFilterService {
     private final DietPresets presets;
     private final long cacheNanos;
     private final LongSupplier nanoTime;
+    private final Executor refresher;
     private Snapshot snapshot;
+    private boolean refreshing;
 
     public DietFilterService(DietFilterRepository repository, DietPresets presets) {
         this(repository, presets, DEFAULT_CACHE_SECONDS, System::nanoTime);
@@ -36,10 +43,22 @@ public class DietFilterService {
     /** @param cacheSeconds how long the facts of all recipes are reused; 0 reads them on every call */
     public DietFilterService(DietFilterRepository repository, DietPresets presets, long cacheSeconds,
                              LongSupplier nanoTime) {
+        this(repository, presets, cacheSeconds, nanoTime, null);
+    }
+
+    /** @param refresher runs the background reload of an expired snapshot; null reloads inside the request */
+    public DietFilterService(DietFilterRepository repository, DietPresets presets, long cacheSeconds,
+                             LongSupplier nanoTime, Executor refresher) {
         this.repository = repository;
         this.presets = presets;
         this.cacheNanos = cacheSeconds * 1_000_000_000L;
         this.nanoTime = nanoTime;
+        this.refresher = refresher;
+    }
+
+    /** Loads the snapshot now (call it once at startup, off the request path) so the first page does not wait. */
+    public void warmUp() {
+        snapshot();
     }
 
     public DietPresets presets() {
@@ -73,11 +92,39 @@ public class DietFilterService {
     private synchronized Snapshot snapshot() {
         long now = nanoTime.getAsLong();
         long generation = repository.dataGeneration();
-        if (snapshot == null || snapshot.generation() != generation || now - snapshot.loadedAt() >= cacheNanos) {
-            snapshot = new Snapshot(repository.loadAll(), new RecipeDietFilter(groups(repository.tagGroups())),
-                    generation, now);
+        if (snapshot == null || snapshot.generation() != generation) {
+            snapshot = load(generation, now);
+        } else if (now - snapshot.loadedAt() >= cacheNanos) {
+            if (refresher == null || cacheNanos == 0) {
+                snapshot = load(generation, now);
+            } else if (!refreshing) {
+                refreshing = true;
+                refresher.execute(() -> refreshInBackground(generation));
+            }
         }
         return snapshot;
+    }
+
+    private Snapshot load(long generation, long now) {
+        return new Snapshot(repository.loadAll(), new RecipeDietFilter(groups(repository.tagGroups())), generation, now);
+    }
+
+    /** Loads outside the lock (a request keeps being served from the old snapshot meanwhile), then swaps it in. */
+    private void refreshInBackground(long generation) {
+        try {
+            Snapshot fresh = load(generation, nanoTime.getAsLong());
+            synchronized (this) {
+                if (snapshot != null && snapshot.generation() == generation) {   // not invalidated or replaced meanwhile
+                    snapshot = fresh;
+                }
+            }
+        } catch (RuntimeException e) {
+            // keep serving the old snapshot; the next request after the TTL tries again
+        } finally {
+            synchronized (this) {
+                refreshing = false;
+            }
+        }
     }
 
     private record Snapshot(Map<Integer, RecipeDietFacts> facts, RecipeDietFilter filter, long generation,
